@@ -1,0 +1,275 @@
+# voicegate local stack: api, control, worker and the services they need.
+#
+# From the repository root:
+#   cp .env.example .env
+#   docker compose --env-file .env -f docker/docker-compose.yml up --build -d
+#
+# Everything runs on CPU. Images are built locally and never pushed.
+# Walkthrough, test job and clean-up: docs/deployment/local.md.
+#
+# Optional Prometheus and Grafana:
+#   docker compose --env-file .env -f docker/docker-compose.yml --profile monitoring up -d
+
+name: voicegate
+
+x-restart: &restart
+  restart: unless-stopped
+
+# Settings shared by the api and the worker. The VOICEGATE_* names are the
+# documented contract; docs/deployment/local.md lists which ones the code reads
+# today. AWS_* are read by the AWS SDK that voicegate uses for object storage.
+x-service-env: &service-env
+  RUST_LOG: ${RUST_LOG:-info}
+  VOICEGATE_CONTROL_PLANE_URL: http://control:8081
+  VOICEGATE_INTERNAL_SECRET: ${VOICEGATE_INTERNAL_SECRET:-local-dev-internal-secret}
+  VOICEGATE_REDIS_URL: redis://redis:6379
+  VOICEGATE_S3_BUCKET: ${VOICEGATE_S3_BUCKET:-voicegate-data}
+  VOICEGATE_S3_REGION: ${VOICEGATE_S3_REGION:-us-east-1}
+  VOICEGATE_S3_ENDPOINT: http://s3:7070
+  AWS_REGION: ${VOICEGATE_S3_REGION:-us-east-1}
+  AWS_ENDPOINT_URL_S3: http://s3:7070
+  AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-voicegate-local}
+  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-voicegate-local-secret}
+  AWS_EC2_METADATA_DISABLED: "true"
+
+x-worker-build: &worker-build
+  context: ..
+  dockerfile: docker/Dockerfile.worker
+  args:
+    WORKER_FEATURES: ${WORKER_FEATURES:-}
+
+services:
+  # ---------------------------------------------------------------------------
+  # Backing services
+  # ---------------------------------------------------------------------------
+
+  # Job queue.
+  redis:
+    <<: *restart
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # S3-compatible object storage on a local volume (Versity S3 Gateway,
+  # Apache-2.0). In a cloud deployment this is the firm's own bucket instead.
+  # The AWS SDK uses virtual-host-style addressing, so the bucket name is also
+  # given as a network alias of this service.
+  s3-init:
+    image: versity/versitygw:v1.12.0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - mkdir -p "/data/$${BUCKET}" && chown -R 10001:10001 /data
+    environment:
+      BUCKET: ${VOICEGATE_S3_BUCKET:-voicegate-data}
+    volumes:
+      - s3-data:/data
+    restart: "no"
+
+  s3:
+    <<: *restart
+    image: versity/versitygw:v1.12.0
+    user: "10001:10001"
+    command:
+      - --port
+      - ":7070"
+      - --region
+      - ${VOICEGATE_S3_REGION:-us-east-1}
+      - --virtual-domain
+      - s3
+      - posix
+      - /data
+    environment:
+      ROOT_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-voicegate-local}
+      ROOT_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-voicegate-local-secret}
+    volumes:
+      - s3-data:/data
+    depends_on:
+      s3-init:
+        condition: service_completed_successfully
+    networks:
+      default:
+        aliases:
+          - ${VOICEGATE_S3_BUCKET:-voicegate-data}.s3
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7070"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot: download and sha256-verify the tinyasr model files into a named
+  # volume. Runs before the worker starts; later runs re-verify the files.
+  models:
+    image: voicegate-worker:local
+    build: *worker-build
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - exec /opt/voicegate/scripts/fetch-models.sh /models/tinyasr $$(echo "$${VOICEGATE_TINYASR_LANGUAGES}" | tr ',' ' ')
+    environment:
+      VOICEGATE_TINYASR_LANGUAGES: ${VOICEGATE_TINYASR_LANGUAGES:-en}
+    volumes:
+      - tinyasr-models:/models/tinyasr
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # voicegate
+  # ---------------------------------------------------------------------------
+
+  control:
+    <<: *restart
+    image: voicegate-control:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.control
+      target: runtime
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      VOICEGATE_DB_PATH: /data/voicegate.db
+      VOICEGATE_ANALYTICS_PATH: /data/analytics.duckdb
+      VOICEGATE_INTERNAL_API_PORT: "8081"
+      VOICEGATE_INTERNAL_SECRET: ${VOICEGATE_INTERNAL_SECRET:-local-dev-internal-secret}
+    volumes:
+      - control-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/internal/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot, local only: creates the development tenant and API key
+  # (VOICEGATE_DEV_API_KEY) that the curl examples in local.md use.
+  dev-seed:
+    image: voicegate-control-dev-seed:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.control
+      target: dev-seed
+    environment:
+      VOICEGATE_DB_PATH: /data/voicegate.db
+      VOICEGATE_DEV_API_KEY: ${VOICEGATE_DEV_API_KEY:-voicegate_dev_localonly0000000000}
+    volumes:
+      - control-data:/data
+    depends_on:
+      control:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *restart
+    image: voicegate-api:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    environment:
+      <<: *service-env
+      VOICEGATE_HOST: 0.0.0.0
+      VOICEGATE_PORT: "8080"
+    ports:
+      # Bound to localhost only. Change VOICEGATE_API_HOST_PORT if 8080 is taken.
+      - "127.0.0.1:${VOICEGATE_API_HOST_PORT:-8080}:8080"
+    tmpfs:
+      - /tmp
+    depends_on:
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      control:
+        condition: service_healthy
+      dev-seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  worker:
+    <<: *restart
+    image: voicegate-worker:local
+    build: *worker-build
+    environment:
+      <<: *service-env
+      VOICEGATE_WORKER_TYPE: cpu
+      VOICEGATE_ASR_ENGINE: ${VOICEGATE_ASR_ENGINE:-tinyasr}
+      VOICEGATE_TINYASR_MODEL_DIR: /models/tinyasr
+      VOICEGATE_TINYASR_LANGUAGES: ${VOICEGATE_TINYASR_LANGUAGES:-en}
+      VOICEGATE_METRICS_PORT: "9090"
+    volumes:
+      - tinyasr-models:/models/tinyasr:ro
+    # Lets a job's media_url point at a file served from the host, as in the
+    # test job in docs/deployment/local.md.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    tmpfs:
+      - /tmp
+    depends_on:
+      models:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      control:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9090/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  # ---------------------------------------------------------------------------
+  # Optional monitoring (profile "monitoring")
+  # ---------------------------------------------------------------------------
+
+  prometheus:
+    <<: *restart
+    image: prom/prometheus:v3.5.0
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ../deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9091}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    <<: *restart
+    image: grafana/grafana:12.1.1
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-local-only}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  redis-data:
+  s3-data:
+  control-data:
+  tinyasr-models:
+  prometheus-data:
+  grafana-data:

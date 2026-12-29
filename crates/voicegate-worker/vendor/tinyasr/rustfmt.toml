@@ -1,0 +1,2 @@
+# Vendored upstream source: keep it byte-for-byte as published, never reformat.
+disable_all_formatting = true

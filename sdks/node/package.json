@@ -1,0 +1,67 @@
+{
+  "name": "voicegate-node-sdk",
+  "version": "1.0.0",
+  "description": "Node.js client for the voicegate transcription API",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "require": "./dist/cjs/index.js",
+      "import": "./dist/esm/index.js",
+      "types": "./dist/types/index.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "build": "npm run build:cjs && npm run build:esm && npm run build:types",
+    "build:cjs": "tsc -p tsconfig.cjs.json",
+    "build:esm": "tsc -p tsconfig.esm.json",
+    "build:types": "tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir dist/types",
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "lint": "eslint src tests",
+    "prepublishOnly": "npm run build && npm run test"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/ws": "^8.5.0",
+    "typescript": "^5.0.0",
+    "jest": "^29.0.0",
+    "ts-jest": "^29.0.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0"
+  },
+  "keywords": [
+    "voicegate",
+    "speech-to-text",
+    "transcription",
+    "asr",
+    "compliance-recording",
+    "whisper",
+    "audio",
+    "voice"
+  ],
+  "author": "esploro-group voicegate contributors",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/esploro-group/voicegate",
+    "directory": "sdks/node"
+  },
+  "bugs": {
+    "url": "https://github.com/esploro-group/voicegate/issues"
+  },
+  "homepage": "https://github.com/esploro-group/voicegate"
+}

@@ -1,0 +1,648 @@
+openapi: 3.0.3
+info:
+  title: Voicegate Speech-to-Text API
+  description: |
+    Transcription API for voicegate. It runs inside the firm's own cloud tenancy.
+
+    ## Authentication
+    All API requests require a Bearer token in the Authorization header:
+    ```
+    Authorization: Bearer YOUR_API_KEY
+    ```
+
+    ## Base URLs
+    Each firm runs its own deployment, so the host is set by the firm. The examples use `voicegate.internal`.
+    - REST API: `https://voicegate.internal/speechtotext/v1`
+    - WebSocket: `wss://voicegate.internal/speechtotext/v1/stream`
+
+    ## API shape
+    The REST API follows the Rev.ai job API shape, so clients written for that API can point at a voicegate deployment by changing the base URL.
+
+    ## Feature Status
+    | Feature | Status |
+    |---------|--------|
+    | Async Transcription | Implemented |
+    | Streaming | Implemented |
+    | Speaker Diarization | Implemented |
+    | Custom Vocabulary | Implemented |
+    | Captions (SRT/VTT) | Implemented |
+    | Sentiment, Entities, Topics, Summarization | Early implementation (see `/jobs/{id}/nlp`) |
+    | Translation | Not yet planned |
+    | Forced Alignment | Not planned |
+
+    See docs/PLAN.md for the recording, ledger, retention and analytics work.
+  version: 1.0.0
+  contact:
+    url: https://github.com/esploro-group/voicegate
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://voicegate.internal/speechtotext/v1
+    description: Example in-tenancy deployment (replace with the firm's host)
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Jobs
+    description: Transcription job management
+  - name: Transcripts
+    description: Retrieve transcription results
+  - name: Captions
+    description: Caption/subtitle generation
+  - name: Vocabularies
+    description: Custom vocabulary management
+  - name: Account
+    description: Account information
+
+paths:
+  /jobs:
+    post:
+      tags: [Jobs]
+      summary: Submit a transcription job
+      description: |
+        Submit audio for transcription. Audio can be provided via URL or file upload.
+
+        For files larger than 2GB, use `source_config` with a pre-signed S3 URL.
+      operationId: submitJob
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobSubmitRequest'
+            examples:
+              url_submission:
+                summary: Submit via URL
+                value:
+                  media_url: "https://example.com/audio.wav"
+                  language: "en"
+                  speakers_count: 2
+              with_vocabulary:
+                summary: With custom vocabulary
+                value:
+                  media_url: "https://example.com/audio.wav"
+                  custom_vocabularies:
+                    - phrases: ["Voicegate", "Distil-Whisper", "ASR"]
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                media:
+                  type: string
+                  format: binary
+                  description: Audio file (max 2GB)
+                options:
+                  type: string
+                  description: JSON string of JobSubmitRequest options
+      responses:
+        '200':
+          description: Job submitted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: File too large
+
+    get:
+      tags: [Jobs]
+      summary: List all jobs
+      description: Returns jobs in reverse chronological order (most recent first)
+      operationId: listJobs
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+          description: Maximum number of jobs to return
+        - name: starting_after
+          in: query
+          schema:
+            type: string
+          description: Job ID for pagination (return jobs after this ID)
+      responses:
+        '200':
+          description: List of jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /jobs/{id}:
+    get:
+      tags: [Jobs]
+      summary: Get job details
+      operationId: getJob
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Job details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Jobs]
+      summary: Delete a job
+      description: Jobs can only be deleted after completion (success or failure)
+      operationId: deleteJob
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '204':
+          description: Job deleted successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Job still in progress
+
+  /jobs/{id}/transcript:
+    get:
+      tags: [Transcripts]
+      summary: Get transcript
+      description: |
+        Retrieve the transcript for a completed job.
+
+        Use the Accept header to specify output format:
+        - `application/vnd.rev.transcript.v1.0+json` - Structured JSON (default)
+        - `text/plain` - Plain text
+      operationId: getTranscript
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+        - name: Accept
+          in: header
+          schema:
+            type: string
+            enum:
+              - application/vnd.rev.transcript.v1.0+json
+              - text/plain
+            default: application/vnd.rev.transcript.v1.0+json
+      responses:
+        '200':
+          description: Transcript content
+          content:
+            application/vnd.rev.transcript.v1.0+json:
+              schema:
+                $ref: '#/components/schemas/Transcript'
+            text/plain:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Job not yet completed
+
+  /jobs/{id}/captions:
+    get:
+      tags: [Captions]
+      summary: Get captions
+      description: |
+        Retrieve captions/subtitles for a completed job.
+
+        Use the Accept header to specify format:
+        - `application/x-subrip` - SRT format (default)
+        - `text/vtt` - WebVTT format
+      operationId: getCaptions
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+        - name: Accept
+          in: header
+          schema:
+            type: string
+            enum:
+              - application/x-subrip
+              - text/vtt
+            default: application/x-subrip
+        - name: speaker_channel
+          in: query
+          schema:
+            type: integer
+          description: Speaker channel (for multi-channel audio)
+      responses:
+        '200':
+          description: Caption content
+          content:
+            application/x-subrip:
+              schema:
+                type: string
+                example: |
+                  1
+                  00:00:00,270 --> 00:00:02,480
+                  Hello, how can I help you today?
+
+                  2
+                  00:00:03,100 --> 00:00:05,200
+                  I have a question about my account.
+            text/vtt:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Job not yet completed
+
+  /vocabularies:
+    post:
+      tags: [Vocabularies]
+      summary: Create custom vocabulary
+      operationId: createVocabulary
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomVocabularyRequest'
+      responses:
+        '200':
+          description: Vocabulary created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomVocabulary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    get:
+      tags: [Vocabularies]
+      summary: List custom vocabularies
+      operationId: listVocabularies
+      responses:
+        '200':
+          description: List of vocabularies
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CustomVocabulary'
+
+  /vocabularies/{id}:
+    get:
+      tags: [Vocabularies]
+      summary: Get vocabulary details
+      operationId: getVocabulary
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Vocabulary details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomVocabulary'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Vocabularies]
+      summary: Delete vocabulary
+      operationId: deleteVocabulary
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Vocabulary deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /account:
+    get:
+      tags: [Account]
+      summary: Get account information
+      operationId: getAccount
+      responses:
+        '200':
+          description: Account details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: API key issued by the firm's voicegate control plane
+
+  parameters:
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Job ID (e.g., job_abc123)
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Invalid or missing API key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    JobSubmitRequest:
+      type: object
+      properties:
+        media_url:
+          type: string
+          format: uri
+          description: URL of audio/video file
+        source_config:
+          type: object
+          description: S3 source configuration for large files
+          properties:
+            url:
+              type: string
+              format: uri
+            auth_headers:
+              type: object
+              additionalProperties:
+                type: string
+        language:
+          type: string
+          default: en
+          description: ISO 639-1 language code
+          enum: [en, es, fr, de, it, pt, nl, ja, ko, zh, ar, hi, ru, pl, tr, vi, th, id, ms, sv, da, no, fi, cs, el, he, uk, ro, hu, sk, bg, hr, sr, sl, et, lv, lt, mt, ga, cy, eu, ca, gl, af, sw, zu, xh, tl, ceb, jw]
+        speakers_count:
+          type: integer
+          minimum: 1
+          maximum: 8
+          description: Expected number of speakers (for diarization)
+        speaker_channels_count:
+          type: integer
+          minimum: 1
+          maximum: 8
+          description: Number of audio channels with separate speakers
+        custom_vocabulary_id:
+          type: string
+          description: ID of pre-created custom vocabulary
+        custom_vocabularies:
+          type: array
+          items:
+            type: object
+            properties:
+              phrases:
+                type: array
+                items:
+                  type: string
+                maxItems: 50
+          maxItems: 10
+          description: Inline custom vocabularies
+        skip_diarization:
+          type: boolean
+          default: false
+          description: Skip speaker diarization
+        skip_punctuation:
+          type: boolean
+          default: false
+          description: Skip automatic punctuation
+        remove_disfluencies:
+          type: boolean
+          default: false
+          description: Remove filler words (um, uh, etc.)
+        filter_profanity:
+          type: boolean
+          default: false
+          description: Replace profanity with asterisks
+        callback_url:
+          type: string
+          format: uri
+          description: Webhook URL for job completion notification
+        metadata:
+          type: string
+          maxLength: 512
+          description: Custom metadata string
+        delete_after_seconds:
+          type: integer
+          minimum: 0
+          maximum: 2592000
+          description: Auto-delete job after N seconds (max 30 days)
+        priority:
+          type: string
+          enum: [realtime, high, standard, low, batch]
+          default: standard
+          description: Job priority (affects scheduling and which worker pool runs the job)
+
+    Job:
+      type: object
+      required: [id, status, created_on]
+      properties:
+        id:
+          type: string
+          example: job_abc123def456
+        status:
+          type: string
+          enum: [in_progress, transcribed, failed]
+        type:
+          type: string
+          enum: [async, stream]
+        language:
+          type: string
+          example: en
+        created_on:
+          type: string
+          format: date-time
+        completed_on:
+          type: string
+          format: date-time
+        duration_seconds:
+          type: number
+          format: float
+          example: 120.5
+        media_url:
+          type: string
+          format: uri
+        metadata:
+          type: string
+        failure:
+          type: string
+          description: Error message if status is failed
+        failure_detail:
+          type: string
+          description: Detailed error information
+
+    Transcript:
+      type: object
+      required: [monologues]
+      properties:
+        monologues:
+          type: array
+          items:
+            $ref: '#/components/schemas/Monologue'
+
+    Monologue:
+      type: object
+      required: [speaker, elements]
+      properties:
+        speaker:
+          type: integer
+          description: Speaker index (0-based)
+        elements:
+          type: array
+          items:
+            $ref: '#/components/schemas/Element'
+
+    Element:
+      type: object
+      required: [type, value]
+      properties:
+        type:
+          type: string
+          enum: [text, punct]
+        value:
+          type: string
+          example: Hello
+        ts:
+          type: number
+          format: float
+          description: Start timestamp in seconds
+          example: 0.27
+        end_ts:
+          type: number
+          format: float
+          description: End timestamp in seconds
+          example: 0.48
+        confidence:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Confidence score
+          example: 0.98
+
+    CustomVocabularyRequest:
+      type: object
+      required: [phrases]
+      properties:
+        phrases:
+          type: array
+          items:
+            type: string
+          minItems: 1
+          maxItems: 50
+          description: List of custom phrases/terms
+        metadata:
+          type: string
+          maxLength: 512
+
+    CustomVocabulary:
+      type: object
+      properties:
+        id:
+          type: string
+          example: vocab_xyz789
+        status:
+          type: string
+          enum: [in_progress, complete, failed]
+        created_on:
+          type: string
+          format: date-time
+        phrases:
+          type: array
+          items:
+            type: string
+
+    Account:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        balance_seconds:
+          type: integer
+          description: Remaining usage allowance for this tenant, in seconds
+        balance_minutes:
+          type: number
+          format: float
+          description: Remaining usage allowance for this tenant, in minutes
+        free_balance_seconds:
+          type: integer
+          description: Field kept for compatibility with the Rev.ai account shape
+        plan:
+          type: string
+          description: Field kept for compatibility with the Rev.ai account shape
+          enum: [free, standard, turbo, enterprise]
+
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Error code
+        message:
+          type: string
+          description: Human-readable error message
+        details:
+          type: object
+          description: Additional error details
+
+# WebSocket Streaming API (documented separately)
+# Endpoint: wss://voicegate.internal/speechtotext/v1/stream
+#
+# Query Parameters:
+#   - access_token: Your API key
+#   - content_type: Audio format (e.g., audio/x-raw;layout=interleaved;rate=16000;format=S16LE;channels=1)
+#   - language: ISO 639-1 code (default: en)
+#   - custom_vocabulary_id: Optional vocabulary ID
+#
+# Message Types:
+#   - Binary: Audio data chunks
+#   - Text: JSON control messages
+#
+# Response Messages:
+#   - partial: Interim transcription hypothesis
+#   - final: Final transcription result
+#   - connected: Connection established
+#   - error: Error occurred

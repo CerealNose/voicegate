@@ -1,0 +1,83 @@
+# syntax=docker/dockerfile:1.7
+#
+# voicegate-control: tenants, API keys, usage and analytics (SQLite + DuckDB).
+#
+# Build from the repository root:
+#   docker build -f docker/Dockerfile.control -t voicegate-control:local .
+#
+# The duckdb crate is used without its "bundled" feature, so it links against a
+# prebuilt libduckdb. This file downloads the official release archive for the
+# version in Cargo.lock and checks its SHA-256 before using it. If Cargo.lock
+# moves to another libduckdb-sys version, update DUCKDB_VERSION and both sums
+# (they are listed on the DuckDB GitHub release page).
+
+ARG RUST_VERSION=1.97
+ARG RUNTIME_IMAGE=debian:trixie-slim
+
+FROM rust:${RUST_VERSION}-slim-bookworm AS builder
+ARG TARGETARCH
+ARG DUCKDB_VERSION=1.4.4
+ARG DUCKDB_SHA256_AMD64=09cc288295964d897b47665d1898e16e8ef176cae9ea615797fc136eae15bd5d
+ARG DUCKDB_SHA256_ARM64=768f66e0b40838d567a5524ae3901daa4823f4829fd1e6f3615d75ae55562b52
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      pkg-config libssl-dev ca-certificates curl unzip \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    arch="${TARGETARCH:-amd64}"; \
+    case "$arch" in \
+      amd64) sum="$DUCKDB_SHA256_AMD64" ;; \
+      arm64) sum="$DUCKDB_SHA256_ARM64" ;; \
+      *) echo "no libduckdb build for $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/libduckdb.zip \
+      "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/libduckdb-linux-${arch}.zip"; \
+    echo "$sum  /tmp/libduckdb.zip" | sha256sum -c -; \
+    mkdir -p /opt/duckdb; \
+    unzip -q /tmp/libduckdb.zip libduckdb.so duckdb.h -d /opt/duckdb; \
+    rm /tmp/libduckdb.zip
+ENV DUCKDB_LIB_DIR=/opt/duckdb \
+    DUCKDB_INCLUDE_DIR=/opt/duckdb
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN --mount=type=cache,id=voicegate-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=voicegate-target-control,target=/src/target,sharing=locked \
+    cargo build --release --locked -p voicegate-control \
+ && install -D -m 0755 target/release/voicegate-control /out/voicegate-control
+
+FROM ${RUNTIME_IMAGE} AS runtime
+RUN apt-get update \
+ && ssl=libssl3t64; apt-cache show "$ssl" >/dev/null 2>&1 || ssl=libssl3; \
+    apt-get install -y --no-install-recommends ca-certificates curl "$ssl" \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 10001 voicegate \
+ && useradd --system --uid 10001 --gid 10001 --no-create-home \
+      --home-dir /nonexistent --shell /usr/sbin/nologin voicegate \
+ && mkdir -p /data \
+ && chown 10001:10001 /data
+COPY --from=builder /opt/duckdb/libduckdb.so /usr/local/lib/libduckdb.so
+RUN ldconfig
+COPY --from=builder /out/voicegate-control /usr/local/bin/voicegate-control
+USER 10001:10001
+ENV RUST_LOG=info \
+    VOICEGATE_DB_PATH=/data/voicegate.db \
+    VOICEGATE_ANALYTICS_PATH=/data/analytics.duckdb \
+    VOICEGATE_INTERNAL_API_PORT=8081
+VOLUME ["/data"]
+EXPOSE 8081
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=5 \
+    CMD curl -fsS http://127.0.0.1:8081/internal/health >/dev/null || exit 1
+ENTRYPOINT ["/usr/local/bin/voicegate-control"]
+
+# Local development only: adds the sqlite3 client and the script that creates a
+# development tenant and API key. Never used by the Kubernetes manifests.
+FROM runtime AS dev-seed
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends sqlite3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0755 docker/dev-seed.sh /usr/local/bin/voicegate-dev-seed
+USER 10001:10001
+HEALTHCHECK NONE
+ENTRYPOINT ["/usr/local/bin/voicegate-dev-seed"]

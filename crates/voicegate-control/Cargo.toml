@@ -1,0 +1,47 @@
+[package]
+name = "voicegate-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Voicegate control plane: tenant management, usage metering and analytics"
+
+[[bin]]
+name = "voicegate-control"
+path = "src/main.rs"
+
+[dependencies]
+voicegate-common = { path = "../voicegate-common" }
+
+# Async runtime
+tokio.workspace = true
+
+# Databases
+rusqlite.workspace = true
+duckdb.workspace = true
+
+# Serialization
+serde.workspace = true
+serde_json.workspace = true
+
+# Storage (for backups)
+aws-sdk-s3.workspace = true
+aws-config.workspace = true
+
+# Utilities
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+config.workspace = true
+
+# HTTP server for internal API
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+
+# Crypto for API keys
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"

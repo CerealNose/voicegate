@@ -1,0 +1,57 @@
+# Build artifacts
+/target/
+**/*.rs.bk
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Configuration (may contain secrets)
+config.toml
+
+# Data directories
+/data/
+*.db
+*.duckdb
+
+# Models (too large for git, and never committed). models/manifest.toml is the only
+# tracked file under models/: it pins the Hugging Face revision and sha256 of each file.
+/models/*
+!/models/manifest.toml
+/docker/models/
+*.bin
+*.ggml
+*.tzf
+*.tzf.gz
+*.onnx
+*.onnx.gz
+*.tpar
+*.tpar.gz
+tinyasr.lock.toml
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+/tmp/
+*.tmp
+
+# Test coverage
+/coverage/
+*.profraw
+
+# Documentation build
+/docs/_site/

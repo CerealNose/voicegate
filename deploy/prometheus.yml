@@ -1,0 +1,24 @@
+# Prometheus configuration for the local compose stack
+# (docker compose --profile monitoring). Targets are compose service names.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # API gateway: GET /metrics on the API port.
+  - job_name: voicegate-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8080"]
+
+  # Worker: GET /metrics on VOICEGATE_METRICS_PORT (9090).
+  - job_name: voicegate-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["worker:9090"]
+
+  # The control plane has no metrics endpoint yet, so it is not scraped.

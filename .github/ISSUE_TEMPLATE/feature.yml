@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest a feature, a capture source, a cloud backend or an integration
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What it would let you do
+      description: The workflow or obligation behind the request. If it relates to a rule (for example COBS 11.8, MiFID II Art 16(7), SEC 17a-4), cite it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have considered
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Fit
+      options:
+        - label: I checked docs/PLAN.md and the open issues for an existing plan or request.
+          required: true

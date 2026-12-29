@@ -1,0 +1,149 @@
+# CPU workers running the tinyasr engine. Each pod fetches the tinyasr model
+# files in an initContainer (scripts/fetch-models.sh, baked into the worker
+# image), which checks their SHA-256 before the worker starts. The worker exits
+# at startup if the model files are missing.
+#
+# The initContainer needs outbound HTTPS to Hugging Face. If your cluster has no
+# egress, mirror the files and replace the emptyDir with a pre-filled volume:
+# see docs/deployment/kubernetes.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voicegate-worker
+  namespace: voicegate
+  labels:
+    app.kubernetes.io/name: voicegate-worker
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/part-of: voicegate
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: voicegate-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: voicegate-worker
+        app.kubernetes.io/component: worker
+        app.kubernetes.io/part-of: voicegate
+        voicegate.esploro.group/worker-type: cpu
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fetch-models
+          image: voicegate-worker
+          command: ["/bin/sh", "-c"]
+          args:
+            - exec /opt/voicegate/scripts/fetch-models.sh "$VOICEGATE_TINYASR_MODEL_DIR" $(echo "$VOICEGATE_TINYASR_LANGUAGES" | tr ',' ' ')
+          envFrom:
+            - configMapRef:
+                name: voicegate-config
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: models
+              mountPath: /models/tinyasr
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: worker
+          image: voicegate-worker
+          env:
+            - name: VOICEGATE_WORKER_TYPE
+              value: "cpu"
+            - name: VOICEGATE_METRICS_PORT
+              value: "9090"
+          envFrom:
+            - configMapRef:
+                name: voicegate-config
+            - secretRef:
+                name: voicegate-secrets
+          ports:
+            - containerPort: 9090
+              name: metrics
+          # Starting point for tinyasr on CPU; measure with your own audio and
+          # adjust. One job runs at a time per pod.
+          resources:
+            requests:
+              cpu: "1"
+              memory: "1Gi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: models
+              mountPath: /models/tinyasr
+              readOnly: true
+            # The worker keeps a local cache under /tmp.
+            - name: tmp
+              mountPath: /tmp
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: metrics
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: models
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: tmp
+          emptyDir: {}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: voicegate-worker
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: voicegate-worker
+  namespace: voicegate
+  labels:
+    app.kubernetes.io/name: voicegate-worker
+    app.kubernetes.io/part-of: voicegate
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: voicegate-worker
+  minReplicas: 2
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

@@ -1,0 +1,107 @@
+# Optional GPU worker using the Whisper engine. Not listed in
+# kustomization.yaml.
+#
+# It needs:
+#   - a worker image built with the "whisper" cargo feature and a CUDA runtime
+#     base (see docker/Dockerfile.worker and docs/deployment/kubernetes.md);
+#   - a GPU node pool with the NVIDIA device plugin;
+#   - a Whisper model file in the voicegate-whisper-models volume, which you
+#     provide. Nothing in this repository downloads Whisper models.
+#
+# Set the image under `images:` in your own kustomization (name
+# voicegate-worker-gpu) and adjust nodeSelector to your node labels.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voicegate-worker-gpu
+  namespace: voicegate
+  labels:
+    app.kubernetes.io/name: voicegate-worker-gpu
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/part-of: voicegate
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: voicegate-worker-gpu
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: voicegate-worker-gpu
+        app.kubernetes.io/component: worker
+        app.kubernetes.io/part-of: voicegate
+        voicegate.esploro.group/worker-type: gpu
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: worker
+          image: voicegate-worker-gpu
+          env:
+            - name: VOICEGATE_WORKER_TYPE
+              value: "gpu"
+            - name: VOICEGATE_ASR_ENGINE
+              value: "whisper"
+            - name: VOICEGATE_METRICS_PORT
+              value: "9090"
+          envFrom:
+            - configMapRef:
+                name: voicegate-config
+            - secretRef:
+                name: voicegate-secrets
+          ports:
+            - containerPort: 9090
+              name: metrics
+          resources:
+            requests:
+              cpu: "4"
+              memory: "16Gi"
+              nvidia.com/gpu: "1"
+            limits:
+              cpu: "8"
+              memory: "32Gi"
+              nvidia.com/gpu: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: voicegate-whisper-models
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: voicegate-whisper-models
+  namespace: voicegate
+  labels:
+    app.kubernetes.io/name: voicegate-worker-gpu
+    app.kubernetes.io/part-of: voicegate
+spec:
+  accessModes:
+    - ReadOnlyMany
+  resources:
+    requests:
+      storage: 20Gi

@@ -1,0 +1,43 @@
+name: Bug
+description: Something does not work as the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go through private reporting, not here. See SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the command or request you sent and what came back. Remove any keys, tokens or tenant ids first.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: component
+    attributes:
+      label: Component
+      placeholder: "voicegate-api, voicegate-worker, voicegate-control, voicegate-cli, sdks/python, sdks/node, docs"
+  - type: input
+    id: version
+    attributes:
+      label: Commit and Rust version
+      placeholder: "git rev-parse --short HEAD; rustc --version"
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, GPU or CPU worker, cloud (Azure, AWS, GCP or local), and how you deployed (cargo, Docker Compose, Kubernetes).
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Before you post
+      options:
+        - label: I removed keys, tokens and tenant ids, and this report contains no real call audio, transcripts or personal data.
+          required: true

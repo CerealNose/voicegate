@@ -1,0 +1,52 @@
+# voicegate configuration example
+#
+# The [server], [storage], [redis] and [asr] tables mirror AppConfig in
+# crates/voicegate-common/src/config. Note: the binaries do not load this file
+# yet; they start from AppConfig::default() plus the environment variables in
+# .env.example. This file documents the intended shape and the local values.
+#
+# engine and [asr.tinyasr] are the tinyasr engine settings; they are read
+# from the environment variables named next to them.
+#
+# Values below match the local compose stack (docker/docker-compose.yml).
+
+[server]
+host = "0.0.0.0"
+port = 8080
+# Maximum request body size in bytes (2 GiB).
+max_body_size = 2147483648
+# Request timeout in seconds.
+timeout_seconds = 300
+
+[storage]
+# The firm's own bucket. Locally: the s3 compose service.
+bucket = "voicegate-data"
+region = "us-east-1"
+# S3-compatible endpoint. Leave unset for AWS S3.
+endpoint = "http://s3:7070"
+# Path-style addressing, for S3-compatible stores that need it.
+path_style = false
+
+[redis]
+url = "redis://redis:6379"
+pool_size = 10
+
+[asr]
+# ASR engine: "tinyasr" (default, CPU) or "whisper" (needs a worker built with
+# the "whisper" cargo feature). Environment: VOICEGATE_ASR_ENGINE.
+engine = "tinyasr"
+# Worker threads for CPU inference.
+workers = 4
+# GPU acceleration. Only meaningful with the whisper engine on a GPU image.
+use_gpu = false
+# Model tier: fast, standard, premium.
+model_tier = "standard"
+# Whisper GGML model file, used only when engine = "whisper".
+model_path = "/models/ggml-large-v3-turbo.bin"
+
+[asr.tinyasr]
+# Directory holding the tinyasr model files, filled by
+# scripts/fetch-models.sh. Environment: VOICEGATE_TINYASR_MODEL_DIR.
+model_dir = "/models/tinyasr"
+# Languages to load. Environment: VOICEGATE_TINYASR_LANGUAGES (comma-separated).
+languages = ["en"]

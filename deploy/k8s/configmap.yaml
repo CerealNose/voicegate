@@ -1,0 +1,26 @@
+# Non-secret settings shared by the api, control and worker pods.
+# Secrets live in the voicegate-secrets Secret: see secret.example.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voicegate-config
+  namespace: voicegate
+  labels:
+    app.kubernetes.io/name: voicegate
+    app.kubernetes.io/part-of: voicegate
+data:
+  RUST_LOG: "info"
+  # Service addresses inside the namespace.
+  VOICEGATE_CONTROL_PLANE_URL: "http://voicegate-control:8081"
+  VOICEGATE_REDIS_URL: "redis://redis:6379"
+  # Object storage: the firm's own bucket. AWS_REGION is read by the AWS SDK.
+  VOICEGATE_S3_BUCKET: "voicegate-data"
+  VOICEGATE_S3_REGION: "us-east-1"
+  AWS_REGION: "us-east-1"
+  # For an S3-compatible endpoint (not AWS S3), set both of these:
+  # VOICEGATE_S3_ENDPOINT: "https://s3.example.internal"
+  # AWS_ENDPOINT_URL_S3: "https://s3.example.internal"
+  # ASR engine (worker). tinyasr runs on CPU; models are fetched at pod start.
+  VOICEGATE_ASR_ENGINE: "tinyasr"
+  VOICEGATE_TINYASR_MODEL_DIR: "/models/tinyasr"
+  VOICEGATE_TINYASR_LANGUAGES: "en"

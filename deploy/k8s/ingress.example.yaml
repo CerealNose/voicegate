@@ -1,0 +1,32 @@
+# Example Ingress for the API, for the ingress-nginx controller. Not listed in
+# kustomization.yaml: pick the host, TLS secret and ingress class your cluster
+# uses, then apply it yourself or add it to your own overlay.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: voicegate-api
+  namespace: voicegate
+  labels:
+    app.kubernetes.io/name: voicegate-api
+    app.kubernetes.io/part-of: voicegate
+  annotations:
+    # Audio uploads and long-running WebSocket streams.
+    nginx.ingress.kubernetes.io/proxy-body-size: "2g"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: voicegate.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: voicegate-api
+                port:
+                  name: http
+  tls:
+    - hosts:
+        - voicegate.internal
+      secretName: voicegate-tls

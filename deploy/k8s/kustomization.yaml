@@ -1,0 +1,31 @@
+# Default voicegate deployment: kubectl apply -k deploy/k8s
+#
+# Before applying:
+#   1. Build the three images and push them to a registry your cluster can pull
+#      from (one the firm controls). Then set newName/newTag below, or run
+#      `kustomize edit set image` in your own overlay.
+#   2. Create the voicegate-secrets Secret (see secret.example.yaml).
+#   3. Edit configmap.yaml for your bucket and region.
+#
+# Optional extras, not applied by default: ingress.example.yaml,
+# worker-gpu.example.yaml, secret.example.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: voicegate
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - redis.yaml
+  - control-deployment.yaml
+  - api-deployment.yaml
+  - worker-deployment.yaml
+images:
+  - name: voicegate-api
+    newName: registry.example.internal/voicegate/voicegate-api
+    newTag: "0.1.0"
+  - name: voicegate-control
+    newName: registry.example.internal/voicegate/voicegate-control
+    newTag: "0.1.0"
+  - name: voicegate-worker
+    newName: registry.example.internal/voicegate/voicegate-worker
+    newTag: "0.1.0"

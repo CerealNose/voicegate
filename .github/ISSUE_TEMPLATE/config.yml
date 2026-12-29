@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/esploro-group/voicegate/security/advisories/new
+    about: Please report security problems privately, with no exploit details in public.
+  - name: Roadmap board
+    url: https://github.com/orgs/esploro-group/projects/1
+    about: All open work, with priority and size
+  - name: Questions and ideas
+    url: https://github.com/orgs/esploro-group/discussions
+    about: Ask in the esploro-group discussions.

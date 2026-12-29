@@ -1,0 +1,70 @@
+# syntax=docker/dockerfile:1.7
+#
+# voicegate-worker: pulls jobs from Redis and transcribes them.
+#
+# Default (CPU, tinyasr engine, default cargo features):
+#   docker build -f docker/Dockerfile.worker -t voicegate-worker:local .
+#
+# GPU image with the optional Whisper engine (cargo feature "whisper"):
+#   docker build -f docker/Dockerfile.worker \
+#     --build-arg WORKER_FEATURES=whisper \
+#     --build-arg RUNTIME_IMAGE=nvidia/cuda:12.6.3-runtime-ubuntu24.04 \
+#     -t voicegate-worker:local-gpu .
+# Then run it with VOICEGATE_ASR_ENGINE=whisper. See docs/deployment/local.md
+# for what the GPU image does and does not do yet.
+#
+# The image also carries scripts/fetch-models.sh (as
+# /opt/voicegate/scripts/fetch-models.sh), which the compose "models" service
+# and the Kubernetes initContainer use to download the tinyasr model files.
+
+ARG RUST_VERSION=1.97
+ARG RUNTIME_IMAGE=debian:trixie-slim
+
+FROM rust:${RUST_VERSION}-slim-bookworm AS builder
+ARG WORKER_FEATURES=""
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      pkg-config libssl-dev cmake make g++ clang libclang-dev \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN --mount=type=cache,id=voicegate-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=voicegate-target-worker,target=/src/target,sharing=locked \
+    set -eu; \
+    if [ -n "$WORKER_FEATURES" ]; then \
+      cargo build --release --locked -p voicegate-worker --features "$WORKER_FEATURES"; \
+    else \
+      cargo build --release --locked -p voicegate-worker; \
+    fi; \
+    install -D -m 0755 target/release/voicegate-worker /out/voicegate-worker
+# The model fetch script and the pinned manifest it reads (script_dir/../models).
+COPY scripts/fetch-models.sh /out/scripts/fetch-models.sh
+COPY models/manifest.toml /out/models/manifest.toml
+RUN chmod 0755 /out/scripts/fetch-models.sh
+
+FROM ${RUNTIME_IMAGE} AS runtime
+# fetch-models.sh needs bash, curl, gzip, awk and sha256sum (coreutils).
+RUN apt-get update \
+ && ssl=libssl3t64; apt-cache show "$ssl" >/dev/null 2>&1 || ssl=libssl3; \
+    apt-get install -y --no-install-recommends ca-certificates curl coreutils libgomp1 "$ssl" \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 10001 voicegate \
+ && useradd --system --uid 10001 --gid 10001 --no-create-home \
+      --home-dir /nonexistent --shell /usr/sbin/nologin voicegate \
+ && mkdir -p /models/tinyasr \
+ && chown -R 10001:10001 /models
+COPY --from=builder /out/voicegate-worker /usr/local/bin/voicegate-worker
+COPY --from=builder /out/scripts/fetch-models.sh /opt/voicegate/scripts/fetch-models.sh
+COPY --from=builder /out/models/manifest.toml /opt/voicegate/models/manifest.toml
+USER 10001:10001
+ENV RUST_LOG=info \
+    VOICEGATE_ASR_ENGINE=tinyasr \
+    VOICEGATE_TINYASR_MODEL_DIR=/models/tinyasr \
+    VOICEGATE_TINYASR_LANGUAGES=en \
+    VOICEGATE_WORKER_TYPE=cpu \
+    VOICEGATE_METRICS_PORT=9090
+EXPOSE 9090
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+    CMD curl -fsS http://127.0.0.1:9090/health >/dev/null || exit 1
+ENTRYPOINT ["/usr/local/bin/voicegate-worker"]

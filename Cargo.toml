@@ -1,0 +1,90 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/voicegate-common",
+    "crates/voicegate-api",
+    "crates/voicegate-worker",
+    "crates/voicegate-control",
+    "crates/voicegate-cli",
+]
+# crates/voicegate-worker/vendor/tinyasr (vendored, Apache-2.0) is a path dependency of
+# voicegate-worker, so cargo treats it as a member too. Its own Cargo.toml and rustfmt.toml
+# keep clippy and rustfmt off it; its upstream tests run with `cargo test --workspace`.
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"  # aws-sdk-s3 1.124 needs 1.91; vendored tinyasr needs 1.89 (AVX-512 intrinsics)
+license = "Apache-2.0"
+repository = "https://github.com/esploro-group/voicegate"
+
+[workspace.dependencies]
+# Async runtime
+tokio = { version = "1.43", features = ["full"] }
+
+# Web framework
+axum = { version = "0.8", features = ["ws", "multipart"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace", "limit", "compression-gzip"] }
+
+# WebSocket
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rkyv = { version = "0.8", features = ["bytecheck"] }
+
+# Database / Storage
+rusqlite = { version = "0.32", features = ["bundled"] }
+duckdb = { version = "1.1" }
+sled = "0.34"
+aws-sdk-s3 = "1.68"
+aws-config = "1.5"
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+
+# ASR
+# tinyasr is vendored at crates/voicegate-worker/vendor/tinyasr (Apache-2.0); see THIRD_PARTY_NOTICES.md.
+whisper-rs = "0.12"
+sha2 = "0.10"
+toml = "0.8"
+
+# Audio processing
+symphonia = { version = "0.5", features = ["all"] }
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json", "stream"] }
+
+# Auth
+jsonwebtoken = "9.3"
+
+# Messaging
+nng = "1.0"
+
+# Utilities
+uuid = { version = "1.11", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2.0"
+anyhow = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+config = "0.14"
+bytes = "1.9"
+
+# Metrics
+metrics = "0.23"
+metrics-exporter-prometheus = "0.15"
+
+# Testing
+tokio-test = "0.4"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# tinyasr's SIMD kernels are very slow unoptimised; keep debug and test builds usable
+[profile.dev.package.tinyasr]
+opt-level = 3

@@ -1,0 +1,222 @@
+//! Control Plane HTTP Client
+//!
+//! Client for communicating with the Voicegate Control Plane internal API.
+
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+
+/// Control Plane client for internal API communication
+#[derive(Clone)]
+pub struct ControlPlaneClient {
+    client: Client,
+    base_url: String,
+    internal_secret: String,
+}
+
+impl ControlPlaneClient {
+    /// Create a new Control Plane client
+    pub fn new(base_url: &str, internal_secret: &str) -> Self {
+        Self {
+            client: Client::new(),
+            base_url: base_url.trim_end_matches('/').to_string(),
+            internal_secret: internal_secret.to_string(),
+        }
+    }
+
+    /// Validate an API key and return tenant information
+    pub async fn validate_api_key(
+        &self,
+        api_key: &str,
+    ) -> Result<AuthValidateResponse, ControlPlaneError> {
+        let url = format!("{}/internal/auth/validate", self.base_url);
+
+        let response = self
+            .client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.internal_secret))
+            .json(&AuthValidateRequest {
+                api_key: api_key.to_string(),
+            })
+            .send()
+            .await
+            .map_err(|e| ControlPlaneError::Connection(e.to_string()))?;
+
+        if !response.status().is_success() {
+            return Err(ControlPlaneError::Request(format!(
+                "HTTP {}: {}",
+                response.status(),
+                response.text().await.unwrap_or_default()
+            )));
+        }
+
+        response
+            .json::<AuthValidateResponse>()
+            .await
+            .map_err(|e| ControlPlaneError::Parse(e.to_string()))
+    }
+
+    /// Check rate limits for an action
+    pub async fn check_rate_limits(
+        &self,
+        tenant_id: &str,
+        action: &str,
+        estimated_duration: Option<f64>,
+    ) -> Result<RateLimitCheckResponse, ControlPlaneError> {
+        let url = format!("{}/internal/limits/check", self.base_url);
+
+        let response = self
+            .client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.internal_secret))
+            .json(&RateLimitCheckRequest {
+                tenant_id: tenant_id.to_string(),
+                action: action.to_string(),
+                estimated_duration_seconds: estimated_duration,
+            })
+            .send()
+            .await
+            .map_err(|e| ControlPlaneError::Connection(e.to_string()))?;
+
+        if !response.status().is_success() {
+            return Err(ControlPlaneError::Request(format!(
+                "HTTP {}: {}",
+                response.status(),
+                response.text().await.unwrap_or_default()
+            )));
+        }
+
+        response
+            .json::<RateLimitCheckResponse>()
+            .await
+            .map_err(|e| ControlPlaneError::Parse(e.to_string()))
+    }
+
+    /// Record usage after job completion
+    pub async fn record_usage(
+        &self,
+        tenant_id: &str,
+        job_id: &str,
+        duration_seconds: f64,
+        model_tier: &str,
+        processing_time_ms: Option<i64>,
+        status: &str,
+    ) -> Result<RecordUsageResponse, ControlPlaneError> {
+        let url = format!("{}/internal/usage/record", self.base_url);
+
+        let response = self
+            .client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.internal_secret))
+            .json(&RecordUsageRequest {
+                tenant_id: tenant_id.to_string(),
+                job_id: job_id.to_string(),
+                duration_seconds,
+                model_tier: model_tier.to_string(),
+                processing_time_ms,
+                status: Some(status.to_string()),
+            })
+            .send()
+            .await
+            .map_err(|e| ControlPlaneError::Connection(e.to_string()))?;
+
+        if !response.status().is_success() {
+            return Err(ControlPlaneError::Request(format!(
+                "HTTP {}: {}",
+                response.status(),
+                response.text().await.unwrap_or_default()
+            )));
+        }
+
+        response
+            .json::<RecordUsageResponse>()
+            .await
+            .map_err(|e| ControlPlaneError::Parse(e.to_string()))
+    }
+
+    /// Check health of the Control Plane
+    pub async fn health_check(&self) -> Result<bool, ControlPlaneError> {
+        let url = format!("{}/internal/health", self.base_url);
+
+        let response = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| ControlPlaneError::Connection(e.to_string()))?;
+
+        Ok(response.status().is_success())
+    }
+}
+
+/// Error type for Control Plane client operations
+#[derive(Debug, thiserror::Error)]
+pub enum ControlPlaneError {
+    #[error("Connection error: {0}")]
+    Connection(String),
+
+    #[error("Request failed: {0}")]
+    Request(String),
+
+    #[error("Failed to parse response: {0}")]
+    Parse(String),
+}
+
+// Request/Response types
+
+#[derive(Debug, Serialize)]
+struct AuthValidateRequest {
+    api_key: String,
+}
+
+/// Response from API key validation
+#[derive(Debug, Clone, Deserialize)]
+pub struct AuthValidateResponse {
+    pub valid: bool,
+    pub tenant_id: Option<String>,
+    pub plan: Option<String>,
+    pub balance_seconds: Option<i64>,
+    pub free_balance_seconds: Option<i64>,
+    pub rate_limits: Option<RateLimitsInfo>,
+    pub error: Option<String>,
+}
+
+/// Rate limits information
+#[derive(Debug, Clone, Deserialize)]
+pub struct RateLimitsInfo {
+    pub requests_per_minute: i32,
+    pub concurrent_streams: i32,
+    pub max_audio_duration_seconds: i32,
+}
+
+#[derive(Debug, Serialize)]
+struct RateLimitCheckRequest {
+    tenant_id: String,
+    action: String,
+    estimated_duration_seconds: Option<f64>,
+}
+
+/// Response from rate limit check
+#[derive(Debug, Clone, Deserialize)]
+pub struct RateLimitCheckResponse {
+    pub allowed: bool,
+    pub reason: Option<String>,
+    pub retry_after_seconds: Option<i32>,
+}
+
+#[derive(Debug, Serialize)]
+struct RecordUsageRequest {
+    tenant_id: String,
+    job_id: String,
+    duration_seconds: f64,
+    model_tier: String,
+    processing_time_ms: Option<i64>,
+    status: Option<String>,
+}
+
+/// Response from usage recording
+#[derive(Debug, Clone, Deserialize)]
+pub struct RecordUsageResponse {
+    pub recorded: bool,
+    pub remaining_balance_seconds: Option<i64>,
+    pub error: Option<String>,
+}

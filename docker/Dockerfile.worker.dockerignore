@@ -1,0 +1,9 @@
+# Build context filter for this Dockerfile (BuildKit reads
+# <Dockerfile>.dockerignore next to the Dockerfile). Only the Rust workspace and,
+# for the worker, scripts/ are needed.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/**
+!scripts/fetch-models.sh
+!models/manifest.toml

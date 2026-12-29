@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # voicegate-control links a prebuilt libduckdb (the duckdb crate is used
+  # without its "bundled" feature). Keep in step with docker/Dockerfile.control.
+  DUCKDB_VERSION: "1.4.4"
+  DUCKDB_SHA256_AMD64: "09cc288295964d897b47665d1898e16e8ef176cae9ea615797fc136eae15bd5d"
+
+jobs:
+  rust:
+    name: fmt, clippy, build, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install libduckdb
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/duckdb"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/libduckdb.zip" \
+            "https://github.com/duckdb/duckdb/releases/download/v${DUCKDB_VERSION}/libduckdb-linux-amd64.zip"
+          echo "${DUCKDB_SHA256_AMD64}  $dir/libduckdb.zip" | sha256sum -c -
+          unzip -q "$dir/libduckdb.zip" libduckdb.so duckdb.h -d "$dir"
+          {
+            echo "DUCKDB_LIB_DIR=$dir"
+            echo "DUCKDB_INCLUDE_DIR=$dir"
+            echo "LD_LIBRARY_PATH=$dir"
+          } >> "$GITHUB_ENV"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build
+        run: cargo build --workspace --locked
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.22.2 --locked
+
+      - name: Audit Cargo.lock
+        run: cargo audit
+
+  docker:
+    name: docker build (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [api, control, worker]
+    steps:
+      - uses: actions/checkout@v4
+
+      # Builds only. Nothing is tagged for or pushed to any registry.
+      - name: Build image
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build -f "docker/Dockerfile.${{ matrix.image }}" -t "voicegate-${{ matrix.image }}:ci" .
+
+  compose:
+    name: docker compose config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate compose file
+        run: docker compose -f docker/docker-compose.yml config --quiet

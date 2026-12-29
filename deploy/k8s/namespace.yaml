@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: voicegate
+  labels:
+    app.kubernetes.io/name: voicegate
+    app.kubernetes.io/part-of: voicegate

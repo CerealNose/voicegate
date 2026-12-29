@@ -1,0 +1,37 @@
+# Vendored copy of tinyasr (https://github.com/dkaraush/tinyasr), Apache-2.0.
+# Upstream commit: c2e03f26442ab2e4b9e14c3919a85eede2f86d84 (2026-12-29), the head of
+# main one commit after the GPL-3.0 -> Apache-2.0 relicence (ded454f). The crates.io 0.1.0
+# release predates the relicence and is GPL-3.0-or-later, so voicegate does not use it.
+#
+# Changes from upstream (Apache-2.0 section 4(b)): this Cargo.toml, and an added
+# rustfmt.toml that turns formatting off for this directory. crate-type is
+# reduced to rlib, the [profile.release] section is removed (profiles of non-root
+# packages are ignored by cargo), publish = false is added, a [lints] section is
+# added (allows one upstream dead_code warning and clippy lints, so the vendored code
+# is not linted as voicegate code), and these comments are added. src/ and LICENSE are
+# unmodified.
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "tinyasr is a lightweight speech recognition library and collection of quantized INT4 models bringing competitive, multilingual ASR accuracy at a tiny download size (~30–38 MiB per model) for 75 languages to every device — mobile, desktop, and browser (WebAssembly)."
+keywords = ["speech-to-text", "asr", "speech-recognition", "transcription", "audio"]
+repository = "https://github.com/dkaraush/tinyasr"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = ["std"]
+std = []
+c-api = []
+
+[dependencies]
+
+[lints.rust]
+dead_code = "allow"
+
+[lints.clippy]
+all = "allow"

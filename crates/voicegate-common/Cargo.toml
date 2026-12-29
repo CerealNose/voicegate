@@ -1,0 +1,23 @@
+[package]
+name = "voicegate-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared types and utilities for Voicegate"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rkyv.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+
+# HTTP client for Control Plane communication
+reqwest = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+
+[features]
+default = []
+control-client = ["reqwest", "tokio", "tracing"]
