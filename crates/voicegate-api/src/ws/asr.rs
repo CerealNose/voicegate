@@ -20,6 +20,7 @@ pub struct AsrSession {
     audio_format: AudioFormat,
 
     /// Accumulated audio buffer (raw bytes from client)
+    #[allow(dead_code)] // for the tinyasr streaming path (#19)
     audio_buffer: Vec<u8>,
 
     /// Accumulated f32 samples (resampled to 16kHz mono)
@@ -101,7 +102,7 @@ impl AsrSession {
 
     /// Convert raw audio bytes to f32 samples and resample to 16kHz mono
     fn process_raw_audio(&self, audio_data: &[u8]) -> Vec<f32> {
-        let bytes_per_sample = match self.audio_format.format {
+        let _bytes_per_sample = match self.audio_format.format {
             SampleFormat::S16LE | SampleFormat::S16BE => 2,
             SampleFormat::F32LE | SampleFormat::F32BE => 4,
         };
@@ -111,26 +112,26 @@ impl AsrSession {
         // Convert bytes to f32 samples
         match self.audio_format.format {
             SampleFormat::S16LE => {
-                for chunk in audio_data.chunks_exact(2) {
-                    let sample = i16::from_le_bytes([chunk[0], chunk[1]]);
+                for chunk in audio_data.as_chunks::<2>().0 {
+                    let sample = i16::from_le_bytes(*chunk);
                     samples.push(sample as f32 / 32768.0);
                 }
             }
             SampleFormat::S16BE => {
-                for chunk in audio_data.chunks_exact(2) {
-                    let sample = i16::from_be_bytes([chunk[0], chunk[1]]);
+                for chunk in audio_data.as_chunks::<2>().0 {
+                    let sample = i16::from_be_bytes(*chunk);
                     samples.push(sample as f32 / 32768.0);
                 }
             }
             SampleFormat::F32LE => {
-                for chunk in audio_data.chunks_exact(4) {
-                    let sample = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                for chunk in audio_data.as_chunks::<4>().0 {
+                    let sample = f32::from_le_bytes(*chunk);
                     samples.push(sample);
                 }
             }
             SampleFormat::F32BE => {
-                for chunk in audio_data.chunks_exact(4) {
-                    let sample = f32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                for chunk in audio_data.as_chunks::<4>().0 {
+                    let sample = f32::from_be_bytes(*chunk);
                     samples.push(sample);
                 }
             }
