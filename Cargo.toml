@@ -6,6 +6,7 @@ members = [
     "crates/voicegate-worker",
     "crates/voicegate-control",
     "crates/voicegate-cli",
+    "crates/voicegate-mcp",
 ]
 # crates/voicegate-worker/vendor/tinyasr (vendored, Apache-2.0) is a path dependency of
 # voicegate-worker, so cargo treats it as a member too. Its own Cargo.toml and rustfmt.toml
